@@ -2,8 +2,8 @@
 
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//lib:selects.bzl", "selects")
-load("//third_party/bazel_rules/rules_cc/cc:cc_library.bzl", "cc_library")
-load("//third_party/bazel_rules/rules_cc/cc:cc_test.bzl", "cc_test")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load(":build_defs.bzl", "ruy_copts", "ruy_copts_avx", "ruy_copts_avx2_fma", "ruy_copts_avx512")
 load(":build_defs.oss.bzl", "ruy_linkopts_thread_standard_library")
 load(":ruy_test.bzl", "ruy_benchmark", "ruy_test")
@@ -31,6 +31,14 @@ config_setting(
 )
 
 config_setting(
+    name = "x86_64_chromiumos",
+    constraint_values = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:chromiumos",
+    ],
+)
+
+config_setting(
     name = "x86_64_linux",
     constraint_values = [
         "@platforms//cpu:x86_64",
@@ -38,11 +46,11 @@ config_setting(
     ],
 )
 
-selects.config_setting_group(
-    name = "x86_64_and_not_msvc",
-    match_any = [
-        ":x86_64_android",
-        ":x86_64_linux",
+config_setting(
+    name = "x86_64_macos",
+    constraint_values = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:macos",
     ],
 )
 
@@ -54,6 +62,62 @@ config_setting(
     flag_values = {
         "//tools/cpp:compiler": "msvc",
     },
+)
+
+selects.config_setting_group(
+    name = "msvc_or_clang_cl",
+    match_any = [
+        ":windows_msvc",
+        "@rules_cc//cc/compiler:clang-cl",
+        "@rules_cc//cc/compiler:msvc-cl",
+    ],
+)
+
+selects.config_setting_group(
+    name = "x86_64_windows_msvc",
+    match_all = [
+        ":msvc_or_clang_cl",
+        "@platforms//cpu:x86_64",
+        "@platforms//os:windows",
+    ],
+)
+
+selects.config_setting_group(
+    name = "always",
+    match_any = ["//conditions:default"],
+)
+
+# select() has no negation, so alias to os:none when :msvc_or_clang_cl matches
+# (os is single-valued, so os:none can never satisfy os:windows in
+# :x86_64_windows_not_msvc, even under an arbitrary compiler flag).
+alias(
+    name = "not_msvc_compiler",
+    actual = select({
+        ":msvc_or_clang_cl": "@platforms//os:none",
+        "//conditions:default": ":always",
+    }),
+)
+
+selects.config_setting_group(
+    name = "x86_64_windows_not_msvc",
+    match_all = [
+        ":not_msvc_compiler",
+        "@platforms//cpu:x86_64",
+        "@platforms//os:windows",
+    ],
+)
+
+# iOS x86_64 simulator is intentionally excluded because platform.h disables
+# RUY_PLATFORM_X86_ENHANCEMENTS under TARGET_IPHONE_SIMULATOR.
+selects.config_setting_group(
+    name = "x86_64_and_not_msvc",
+    match_any = [
+        ":x86_64_android",
+        ":x86_64_chromiumos",
+        ":x86_64_linux",
+        ":x86_64_macos",
+        ":x86_64_windows_not_msvc",
+    ],
 )
 
 config_setting(
@@ -94,7 +158,7 @@ config_setting(
 selects.config_setting_group(
     name = "do_not_want_O3",
     match_any = [
-        ":windows_msvc",
+        ":msvc_or_clang_cl",
         ":dbg_build",
         ":fastbuild_build",
     ],

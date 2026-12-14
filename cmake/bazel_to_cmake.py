@@ -92,7 +92,12 @@ def generate_cmake_select(select_name, dict):
       condition = '(CMAKE_BUILD_TYPE STREQUAL Debug) OR MSVC'
     elif re.search(r':x86_64_and_not_msvc$', key):
       condition = ('(CMAKE_SYSTEM_PROCESSOR STREQUAL x86_64 OR '
-                   'CMAKE_SYSTEM_PROCESSOR STREQUAL amd64) AND NOT MSVC')
+                   'CMAKE_SYSTEM_PROCESSOR STREQUAL amd64 OR '
+                   'CMAKE_SYSTEM_PROCESSOR STREQUAL AMD64) AND NOT MSVC')
+    elif re.search(r':x86_64_windows_msvc$', key):
+      condition = ('(CMAKE_SYSTEM_PROCESSOR STREQUAL x86_64 OR '
+                   'CMAKE_SYSTEM_PROCESSOR STREQUAL amd64 OR '
+                   'CMAKE_SYSTEM_PROCESSOR STREQUAL AMD64) AND MSVC')
     elif re.search(r':windows_msvc$', key):
       condition = 'MSVC'
     elif re.search(r':ruy_profiler$', key):
@@ -180,6 +185,11 @@ def config_setting_group(**kwargs):
   pass
 
 
+def alias(**unused_kwargs):
+  # See config_setting.
+  pass
+
+
 def bzl_library(**kwargs):
   pass
 
@@ -192,6 +202,10 @@ def select(select_dict):
   global select_index
   global select_cache
   global package_prefix
+  if all(isinstance(v, str) for v in select_dict.values()):
+    # Non-list select() (e.g. inside alias() for Bazel config-setting routing);
+    # CMake branches on the config_setting name directly.
+    return ''
   key = pickle.dumps(sorted(select_dict.items()))
   if key in select_cache:
     select_name = select_cache[key]
