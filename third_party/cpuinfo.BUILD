@@ -18,6 +18,7 @@ COMMON_SRCS = [
     "src/api.c",
     "src/init.c",
     "src/cache.c",
+    "src/log.c",
 ]
 
 # Architecture-specific sources and headers.
@@ -37,6 +38,10 @@ X86_SRCS = [
 ARM_SRCS = [
     "src/arm/cache.c",
     "src/arm/uarch.c",
+]
+
+RISCV_SRCS = [
+    "src/riscv/uarch.c",
 ]
 
 # Platform-specific sources and headers
@@ -77,6 +82,13 @@ LINUX_ARM32_SRCS = LINUX_ARM_SRCS + ["src/arm/linux/aarch32-isa.c"]
 
 LINUX_ARM64_SRCS = LINUX_ARM_SRCS + ["src/arm/linux/aarch64-isa.c"]
 
+LINUX_RISCV_SRCS = [
+    "src/riscv/linux/init.c",
+    "src/riscv/linux/riscv-isa.c",
+    "src/riscv/linux/riscv-hw.c",
+    "src/riscv/linux/cache.c",
+]
+
 ANDROID_ARM_SRCS = [
     "src/arm/android/properties.c",
 ]
@@ -94,35 +106,6 @@ MACH_ARM_SRCS = [
 ]
 
 cc_library(
-    name = "clog",
-    srcs = [
-        "deps/clog/src/clog.c",
-    ],
-    hdrs = [
-        "deps/clog/include/clog.h",
-    ],
-    copts = select({
-        ":windows_x86_64": [],
-        "//conditions:default": ["-Wno-unused-result"],
-    }),
-    linkopts = select({
-        ":android": ["-llog"],
-        "//conditions:default": [],
-    }),
-    linkstatic = select({
-        # https://github.com/bazelbuild/bazel/issues/11552
-        ":macos_x86_64": False,
-        "//conditions:default": True,
-    }),
-    defines = select({
-        # When linkstatic=False, we need default visibility
-        ":macos_x86_64": ["CLOG_VISIBILITY="],
-        "//conditions:default": [],
-    }),
-    strip_include_prefix = "deps/clog/include",
-)
-
-cc_library(
     name = "cpuinfo_impl",
     srcs = select({
         ":linux_x86_64": COMMON_SRCS + X86_SRCS + LINUX_SRCS + LINUX_X86_SRCS,
@@ -131,6 +114,7 @@ cc_library(
         ":linux_armv7a": COMMON_SRCS + ARM_SRCS + LINUX_SRCS + LINUX_ARM32_SRCS,
         ":linux_armeabi": COMMON_SRCS + ARM_SRCS + LINUX_SRCS + LINUX_ARM32_SRCS,
         ":linux_aarch64": COMMON_SRCS + ARM_SRCS + LINUX_SRCS + LINUX_ARM64_SRCS,
+        ":linux_riscv64": COMMON_SRCS + RISCV_SRCS + LINUX_SRCS + LINUX_RISCV_SRCS,
         ":macos_x86_64": COMMON_SRCS + X86_SRCS + MACH_SRCS + MACH_X86_SRCS,
         ":windows_x86_64": COMMON_SRCS + X86_SRCS + WINDOWS_X86_SRCS,
         ":android_armv7": COMMON_SRCS + ARM_SRCS + LINUX_SRCS + LINUX_ARM32_SRCS + ANDROID_ARM_SRCS,
@@ -156,7 +140,12 @@ cc_library(
     }) + [
         "-Iexternal/cpuinfo/include",
         "-Iexternal/cpuinfo/src",
+        "-DCPUINFO_LOG_LEVEL=2",
     ],
+    linkopts = select({
+        ":android": ["-llog"],
+        "//conditions:default": [],
+    }),
     linkstatic = select({
         # https://github.com/bazelbuild/bazel/issues/11552
         ":macos_x86_64": False,
@@ -179,9 +168,8 @@ cc_library(
         "src/arm/linux/cp.h",
         "src/arm/api.h",
         "src/arm/midr.h",
-    ],
-    deps = [
-        ":clog",
+        "src/riscv/api.h",
+        "src/riscv/linux/api.h",
     ],
 )
 
@@ -236,6 +224,11 @@ config_setting(
 config_setting(
     name = "linux_aarch64",
     values = {"cpu": "aarch64"},
+)
+
+config_setting(
+    name = "linux_riscv64",
+    values = {"cpu": "riscv64"},
 )
 
 config_setting(
