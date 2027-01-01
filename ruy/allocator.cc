@@ -15,16 +15,15 @@ limitations under the License.
 
 #include "ruy/allocator.h"
 
+#include <vector>
+
 #include "ruy/opt_set.h"
 #include "ruy/size_util.h"
 #include "ruy/system_aligned_alloc.h"
 
 namespace ruy {
 
-Allocator::~Allocator() {
-  FreeAll();
-  detail::SystemAlignedFree(ptr_);
-}
+Allocator::~Allocator() { ReleaseMemory(); }
 
 void* Allocator::AllocateFast(std::ptrdiff_t num_bytes) {
   if (ptr_ == nullptr || current_ + num_bytes > size_) {
@@ -128,6 +127,18 @@ void Allocator::FreeAll() {
   size_ = (ptr_ != nullptr) ? new_size : 0;
 
   fallback_blocks_.clear();
+  fallback_blocks_total_size_ = 0;
+}
+
+void Allocator::ReleaseMemory() {
+  detail::SystemAlignedFree(ptr_);
+  ptr_ = nullptr;
+  current_ = 0;
+  size_ = 0;
+  for (void* p : fallback_blocks_) {
+    detail::SystemAlignedFree(p);
+  }
+  std::vector<void*>().swap(fallback_blocks_);
   fallback_blocks_total_size_ = 0;
 }
 

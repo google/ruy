@@ -54,6 +54,10 @@ void Context::set_num_threads_strategy(NumThreadsStrategy strategy) {
 
 void Context::ClearPrepackedCache() { mutable_ctx()->ClearPrepackedCache(); }
 
+void Context::ReleaseAllocatorMemory() {
+  mutable_ctx()->ReleaseAllocatorMemory();
+}
+
 bool Context::performance_advisory(PerformanceAdvisory advisory) const {
   return ctx().performance_advisory(advisory);
 }

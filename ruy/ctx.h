@@ -82,6 +82,11 @@ class Ctx /* not final, subclassed by CtxImpl */ {
   PrepackedCache* GetPrepackedCache();
   Tuning GetMainThreadTuning();
   void ClearPrepackedCache();
+  // Releases temporary scratch memory retained by the main and per-thread
+  // allocators back to the system allocator without destroying worker threads
+  // or clearing the prepacked cache. Must not be called concurrently with any
+  // operation using this Ctx (such as ruy::Mul).
+  void ReleaseAllocatorMemory();
 
  private:
   // Downcast helpers.

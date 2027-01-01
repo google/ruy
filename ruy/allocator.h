@@ -26,12 +26,15 @@ namespace ruy {
 // Specialized allocator designed to converge to a steady-state where all
 // allocations are bump-ptr allocations from an already-allocated buffer.
 //
-// To support these constraints, this allocator only supports two
-// operations.
+// To support these constraints, this allocator supports two steady-state
+// operations plus an explicit idle-release escape hatch:
 // - AllocateBytes/Allocate<Pointer>: allocates a pointer to storage of a
 // specified size, which will be aligned to kMinimumBlockAlignment.
 // - FreeAll: frees all previous allocations (but retains the internal
 // buffer to minimize future calls into the system allocator).
+// - ReleaseMemory: opt-in idle-only escape hatch that frees all previous
+// allocations and releases the retained internal buffer back to the system
+// allocator (breaking steady-state retention until the next workload).
 //
 // This class is specialized for supporting just those two operations
 // under this specific steady-state usage pattern. Extending this class
@@ -82,6 +85,11 @@ class Allocator final {
   // Free all allocated blocks. Internally consolidate allocated buffers as
   // explained in the class comment.
   void FreeAll();
+
+  // Free all allocated blocks (invalidating all previously returned pointers)
+  // and release the internal bump-pointer buffer back to the system allocator.
+  // Subsequent allocations will reallocate on demand.
+  void ReleaseMemory();
 
  private:
   friend struct AllocatorTestPeer;
