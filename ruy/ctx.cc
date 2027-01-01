@@ -19,6 +19,7 @@ limitations under the License.
 #include <functional>
 #include <string>
 
+#include "ruy/allocator.h"
 #include "ruy/check_macros.h"
 #include "ruy/cpuinfo.h"
 #include "ruy/ctx_impl.h"
@@ -219,5 +220,17 @@ Tuning Ctx::GetMainThreadTuning() {
 }
 
 void Ctx::ClearPrepackedCache() { mutable_impl()->prepacked_cache_ = nullptr; }
+
+void Ctx::ReleaseAllocatorMemory() {
+  CtxImpl* ctx_impl = mutable_impl();
+  if (ctx_impl->main_allocator_) {
+    ctx_impl->main_allocator_->ReleaseMemory();
+  }
+  for (auto& resource : ctx_impl->thread_specific_resources_) {
+    if (resource) {
+      resource->allocator.ReleaseMemory();
+    }
+  }
+}
 
 }  // namespace ruy

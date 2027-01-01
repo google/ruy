@@ -41,6 +41,12 @@ TEST(ContextTest, ContextClassSanity) {
             NumThreadsStrategy::kForceMaxNumThreads);
 }
 
+TEST(ContextTest, ReleaseAllocatorMemoryOnFreshContext) {
+  Context context;
+  context.ReleaseAllocatorMemory();
+  context.ReleaseAllocatorMemory();
+}
+
 }  // namespace
 }  // namespace ruy
 

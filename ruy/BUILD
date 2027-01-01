@@ -360,7 +360,9 @@ cc_test(
         ":matrix",
         ":mul_params",
         ":path",
+        ":platform",
         ":ruy",
+        ":strategy_controls",
     ],
 )
 

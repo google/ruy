@@ -84,6 +84,15 @@ class Context final {
   // pre-packed matrix data. This function clears that cache.
   void ClearPrepackedCache();
 
+  // Releases temporary scratch memory retained by this Context's main and
+  // per-thread allocators back to the system allocator without destroying
+  // worker threads or clearing the prepacked cache. Subsequent ruy::Mul calls
+  // will reallocate scratch buffers on demand.
+  //
+  // Must not be called concurrently with ruy::Mul or any other operation using
+  // this Context.
+  void ReleaseAllocatorMemory();
+
   // Override auto-detection of supported code paths.
   //
   // Passing `paths == Path::kNone` means reverting to the default behavior.

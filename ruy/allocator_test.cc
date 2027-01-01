@@ -17,6 +17,7 @@ limitations under the License.
 
 #include <cstddef>
 #include <limits>
+#include <vector>
 
 #include "ruy/context.h"
 #include "ruy/context_get_ctx.h"
@@ -25,7 +26,9 @@ limitations under the License.
 #include "ruy/matrix.h"
 #include "ruy/mul_params.h"
 #include "ruy/path.h"
+#include "ruy/platform.h"
 #include "ruy/ruy.h"
+#include "ruy/strategy_controls.h"
 
 extern "C" const char *__asan_default_options() {
   return "allocator_may_return_null=1";
@@ -49,6 +52,20 @@ struct AllocatorTestPeer {
     allocator->AllocateBytes(64);
     allocator->size_ = std::numeric_limits<std::ptrdiff_t>::max() - 4096;
     allocator->FreeAll();
+  }
+
+  static void* ptr(const Allocator& allocator) { return allocator.ptr_; }
+  static std::ptrdiff_t size(const Allocator& allocator) {
+    return allocator.size_;
+  }
+  static std::ptrdiff_t current(const Allocator& allocator) {
+    return allocator.current_;
+  }
+  static std::size_t fallback_block_count(const Allocator& allocator) {
+    return allocator.fallback_blocks_.size();
+  }
+  static std::ptrdiff_t fallback_blocks_total_size(const Allocator& allocator) {
+    return allocator.fallback_blocks_total_size_;
   }
 };
 
@@ -180,6 +197,143 @@ TEST(AllocatorTest, MulSurvivesConsolidationOom) {
       get_ctx(&context)->GetMainAllocator());
   Mul<kAllPaths>(lhs, rhs, mul_params, &context, &dst);
   EXPECT_EQ(dst_data[0], 7.0f);
+}
+
+TEST(AllocatorTest, ReleaseMemoryFreshAndIdempotent) {
+  Allocator allocator;
+  EXPECT_EQ(AllocatorTestPeer::ptr(allocator), nullptr);
+  EXPECT_EQ(AllocatorTestPeer::size(allocator), 0);
+  EXPECT_EQ(AllocatorTestPeer::current(allocator), 0);
+  EXPECT_EQ(AllocatorTestPeer::fallback_block_count(allocator), 0u);
+  EXPECT_EQ(AllocatorTestPeer::fallback_blocks_total_size(allocator), 0);
+
+  allocator.ReleaseMemory();
+  allocator.ReleaseMemory();
+
+  EXPECT_EQ(AllocatorTestPeer::ptr(allocator), nullptr);
+  EXPECT_EQ(AllocatorTestPeer::size(allocator), 0);
+  EXPECT_EQ(AllocatorTestPeer::current(allocator), 0);
+  EXPECT_EQ(AllocatorTestPeer::fallback_block_count(allocator), 0u);
+  EXPECT_EQ(AllocatorTestPeer::fallback_blocks_total_size(allocator), 0);
+}
+
+TEST(AllocatorTest, ReleaseMemoryFreesConsolidatedAndFallbackBlocks) {
+  Allocator allocator;
+  void* p1 = allocator.AllocateBytes(4096);
+  ASSERT_NE(p1, nullptr);
+  allocator.FreeAll();
+  EXPECT_NE(AllocatorTestPeer::ptr(allocator), nullptr);
+  EXPECT_GE(AllocatorTestPeer::size(allocator), 4096);
+
+  // Also allocate a fallback block exceeding the consolidated buffer.
+  void* p2 = allocator.AllocateBytes(8192);
+  ASSERT_NE(p2, nullptr);
+  EXPECT_EQ(AllocatorTestPeer::fallback_block_count(allocator), 1u);
+
+  allocator.ReleaseMemory();
+  EXPECT_EQ(AllocatorTestPeer::ptr(allocator), nullptr);
+  EXPECT_EQ(AllocatorTestPeer::size(allocator), 0);
+  EXPECT_EQ(AllocatorTestPeer::current(allocator), 0);
+  EXPECT_EQ(AllocatorTestPeer::fallback_block_count(allocator), 0u);
+  EXPECT_EQ(AllocatorTestPeer::fallback_blocks_total_size(allocator), 0);
+
+  // Double-release is a clean no-op and subsequent allocations still work.
+  allocator.ReleaseMemory();
+  int* p3 = allocator.Allocate<int>(16);
+  ASSERT_NE(p3, nullptr);
+  p3[0] = 123;
+  p3[15] = 456;
+  EXPECT_EQ(p3[0], 123);
+  EXPECT_EQ(p3[15], 456);
+  allocator.FreeAll();
+  EXPECT_NE(AllocatorTestPeer::ptr(allocator), nullptr);
+  EXPECT_GT(AllocatorTestPeer::size(allocator), 0);
+  allocator.ReleaseMemory();
+  EXPECT_EQ(AllocatorTestPeer::ptr(allocator), nullptr);
+  EXPECT_EQ(AllocatorTestPeer::size(allocator), 0);
+}
+
+TEST(AllocatorTest, ContextReleaseAllocatorMemoryMultiThreadedAndBitExact) {
+  constexpr int kRows = 128;
+  constexpr int kDepth = 128;
+  constexpr int kCols = 128;
+  constexpr int kNumThreads = 4;
+#if RUY_PLATFORM_EMSCRIPTEN
+  // GetTentativeThreadCount() forces single-threaded execution on Emscripten
+  // (b/139927184), taking TrMul's simple loop which allocates exclusively from
+  // main_allocator_ and leaves per-thread allocators empty.
+  constexpr int kExpectedThreadCount = 0;
+#else
+  constexpr int kExpectedThreadCount = kNumThreads;
+#endif
+
+  std::vector<float> lhs_data(kRows * kDepth);
+  std::vector<float> rhs_data(kDepth * kCols);
+  for (int i = 0; i < kRows * kDepth; ++i) {
+    lhs_data[i] = static_cast<float>((i % 17) - 8) * 0.25f;
+  }
+  for (int i = 0; i < kDepth * kCols; ++i) {
+    rhs_data[i] = static_cast<float>((i % 13) - 6) * 0.5f;
+  }
+
+  Matrix<float> lhs;
+  MakeSimpleLayout(kRows, kDepth, Order::kRowMajor, lhs.mutable_layout());
+  lhs.set_data(lhs_data.data());
+  Matrix<float> rhs;
+  MakeSimpleLayout(kDepth, kCols, Order::kColMajor, rhs.mutable_layout());
+  rhs.set_data(rhs_data.data());
+  MulParams<float, float> mul_params;
+
+  Context context;
+  context.set_max_num_threads(kNumThreads);
+  context.set_num_threads_strategy(NumThreadsStrategy::kForceMaxNumThreads);
+
+  // Fresh context release is safe before any Mul or thread-resource creation.
+  context.ReleaseAllocatorMemory();
+
+  std::vector<float> dst_before(kRows * kCols, 0.0f);
+  Matrix<float> dst1;
+  MakeSimpleLayout(kRows, kCols, Order::kColMajor, dst1.mutable_layout());
+  dst1.set_data(dst_before.data());
+
+  Mul<kAllPaths>(lhs, rhs, mul_params, &context, &dst1);
+
+  Ctx* ctx = get_ctx(&context);
+  ASSERT_NE(ctx->GetMainAllocator(), nullptr);
+  EXPECT_NE(AllocatorTestPeer::ptr(*ctx->GetMainAllocator()), nullptr);
+  EXPECT_GT(AllocatorTestPeer::size(*ctx->GetMainAllocator()), 0);
+  for (int t = 0; t < kExpectedThreadCount; ++t) {
+    Allocator* thread_alloc = ctx->GetThreadSpecificAllocator(t);
+    ASSERT_NE(thread_alloc, nullptr);
+    EXPECT_NE(AllocatorTestPeer::ptr(*thread_alloc), nullptr);
+    EXPECT_GT(AllocatorTestPeer::size(*thread_alloc), 0);
+  }
+
+  // Release main and all per-thread allocator buffers.
+  context.ReleaseAllocatorMemory();
+  EXPECT_EQ(AllocatorTestPeer::ptr(*ctx->GetMainAllocator()), nullptr);
+  EXPECT_EQ(AllocatorTestPeer::size(*ctx->GetMainAllocator()), 0);
+  for (int t = 0; t < kExpectedThreadCount; ++t) {
+    Allocator* thread_alloc = ctx->GetThreadSpecificAllocator(t);
+    EXPECT_EQ(AllocatorTestPeer::ptr(*thread_alloc), nullptr);
+    EXPECT_EQ(AllocatorTestPeer::size(*thread_alloc), 0);
+  }
+
+  // Double-release is idempotent.
+  context.ReleaseAllocatorMemory();
+
+  // Subsequent Mul produces bit-exact results.
+  std::vector<float> dst_after(kRows * kCols, 0.0f);
+  Matrix<float> dst2;
+  MakeSimpleLayout(kRows, kCols, Order::kColMajor, dst2.mutable_layout());
+  dst2.set_data(dst_after.data());
+
+  Mul<kAllPaths>(lhs, rhs, mul_params, &context, &dst2);
+  EXPECT_EQ(dst_after, dst_before);
+
+  context.ReleaseAllocatorMemory();
+  EXPECT_EQ(AllocatorTestPeer::ptr(*ctx->GetMainAllocator()), nullptr);
+  EXPECT_EQ(AllocatorTestPeer::size(*ctx->GetMainAllocator()), 0);
 }
 
 }  // namespace
